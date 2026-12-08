@@ -252,6 +252,7 @@ args = ["-Pci", "-Dstyle.color=never"]
 | `mavenVersion` | `"3.9.16"` | Image Maven version; wrapper takes precedence |
 | `base` | None | Custom container with toolchain, environment, secrets, services, etc. |
 | `useWrapper` | `true` | Prefer the project's wrapper |
+| `withGit` | `false` | Mount a Git snapshot for plugins that need repository metadata |
 | `args` | `[]` | Extra arguments for every Maven invocation |
 | `roots` | `[]` | Explicit reactor roots; empty means automatic discovery |
 | `settings` | None | Dagger `Secret` containing settings.xml |
@@ -270,7 +271,29 @@ For reactor selection, pass Maven's own flags, such as `args = ["-pl", "app",
 "-am"]`. The whole workspace stays available, preserving sibling modules,
 relative parent POMs, resources, `.mvn/maven.config`, and `.mvn/jvm.config`.
 Host `target` trees and local dependency caches are excluded, and `.gitignore`
-is respected. Builds requiring Git metadata can supply it in a custom base.
+is respected.
+
+## Builds that need Git
+
+Set `withGit` if a Maven plugin needs a Git checkout, for example to look up
+its commit ID or read history:
+
+```toml
+[modules.maven.settings]
+withGit = true
+```
+
+This requires a Git workspace with a HEAD commit. Maven gets a `.git` snapshot
+at the workspace root, including when the reactor is in a subdirectory. The
+snapshot includes history reachable from HEAD and an index matching HEAD.
+Working-tree edits still reach Maven, but the host's staging state and local
+Git configuration are not carried over. If a plugin invokes the `git` command,
+make sure the build image provides it.
+
+The live `.git` directory is never copied into the build. Local Git bookkeeping
+that leaves the snapshot unchanged does not invalidate Maven's execution cache.
+A new HEAD can invalidate it even when source files are unchanged. Leave
+`withGit` off for builds that do not need Git metadata.
 
 ## Caching and publishing
 

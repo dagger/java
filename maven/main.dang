@@ -67,7 +67,13 @@ type Maven {
   """
   testExcludes: [String!]! = []
 
-  let excludes: [String!]! = ["**/.git/**", "**/target/**", "**/.m2/**", "**/node_modules/**"]
+  """
+  Mount a Git snapshot for the workspace's HEAD at the workspace root in the build container.
+  Requires a Git workspace with a commit.
+  """
+  withGit: Boolean! = false
+
+  let excludes: [String!]! = ["**/.git", "**/target/**", "**/.m2/**", "**/node_modules/**"]
 
   # Keep all types together: installed multi-file Dang modules cannot yet
   # consistently convert Workspace arguments (dagger/dagger#13476).
@@ -276,11 +282,15 @@ type MavenProject {
       .withMountedCache("/maven", cacheVolume(key), sharing: CacheSharingMode.LOCKED)
       .withDirectory("/src", tool.source(ws))
       .withWorkdir(workdir)
+    let checkout = if (tool.withGit) {
+      let contentKeyedGitSnapshot = ws.git.directory.asWorkspace.directory("/", include: ["**"])
+      ctr.withMountedDirectory("/src/.git", contentKeyedGitSnapshot)
+    } else { ctr }
     let settings = tool.settings
     let toolchains = tool.toolchains
     let configured = if (settings != null) {
-      ctr.withMountedSecret("/maven-settings.xml", settings)
-    } else { ctr }
+      checkout.withMountedSecret("/maven-settings.xml", settings)
+    } else { checkout }
     if (toolchains != null) {
       configured.withMountedFile("/maven-toolchains.xml", toolchains)
     } else { configured }

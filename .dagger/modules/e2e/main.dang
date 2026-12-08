@@ -307,16 +307,54 @@ type E2e {
       .withNewFile("child/target/stale.jar", "stale")
       .withNewFile(".m2/settings.xml", "host settings")
       .withNewFile(".git/config", "host git config")
+      .withNewFile("child/.git", "gitdir: /host/worktrees/child\n")
       .asWorkspace
     let source = maven.source(ws)
     assert(source.glob("**/target/**").isEmpty, "host targets leaked into source")
     assert(source.glob("**/.m2/**").isEmpty, "host Maven home leaked into source")
-    assert(source.glob("**/.git/**").isEmpty, "host git data leaked into source")
+    assert(source.glob("**/.git").isEmpty, "host git data leaked into source")
     assert(source.file(".mvn/maven.config").contents == "-Pci", "lost Maven config")
     assert(source.file("sibling/pom.xml").contents == "<project/>", "lost sibling POM")
     assert(
       source.file("child/src/main/resources/config.txt").contents == "resource",
       "lost resources",
+    )
+    null
+  }
+
+  """
+  Git-aware builds see the real HEAD and reuse execution across local Git config changes.
+  """
+  gitAwareBuild: Void @check {
+    let base = container.from("alpine:3.23").withExec(["apk", "add", "--no-cache", "git"])
+    let repo = base
+      .withWorkdir("/repo")
+      .withNewFile("app/pom.xml", "<project/>")
+      .withNewFile("app/mvnw", """
+        #!/bin/sh
+        set -eu
+        git rev-parse HEAD
+        git status --porcelain
+        cat /proc/sys/kernel/random/uuid
+      """)
+      .withExec(["git", "init", "-b", "main"])
+      .withExec(["git", "add", "app"])
+      .withExec(["git", "-c", "user.name=Maven", "-c", "user.email=maven@example.com", "commit", "-m", "Fixture"])
+    let head = repo.withExec(["git", "rev-parse", "HEAD"]).stdout
+    let project = maven(base: base, withGit: true, cacheKey: "maven-e2e-git").project("app")
+    let original = repo.directory(".").asWorkspace
+    let output = project.run(original, ["validate"]).stdout
+    assert(output.hasPrefix(head), "Maven wrapper could not read the workspace HEAD")
+    assert(output.trimSpace.split("\n").length == 2, "Git did not see a clean checkout: " + output)
+    let reconfigured = repo.withExec(["git", "config", "user.name", "Local User"]).directory(".").asWorkspace
+    assert(project.run(reconfigured, ["validate"]).stdout == output, "local Git config invalidated the Maven execution cache")
+    let advanced = repo.withExec([
+      "git", "-c", "user.name=Maven", "-c", "user.email=maven@example.com", "commit", "--allow-empty", "-m", "Next",
+    ])
+    let nextHead = advanced.withExec(["git", "rev-parse", "HEAD"]).stdout
+    assert(
+      project.run(advanced.directory(".").asWorkspace, ["validate"]).stdout.hasPrefix(nextHead),
+      "Maven reused the build for an earlier HEAD",
     )
     null
   }
